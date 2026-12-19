@@ -602,6 +602,7 @@ function showResults(){
   if(opt==null || opt<total) opt=total;
   const eff = opt>0 ? Math.round(total/opt*100) : 100;
   const missed = opt-total;
+  S.optTotal=opt; S.eff=eff;
   let optNote;
   if(eff>=100) optNote='Perfect draft — you took the best available hitter on every spin.';
   else if(eff>=90) optNote=`Elite drafting. Only ${missed} HR left on the board.`;
@@ -706,14 +707,16 @@ async function buildShareCard(){
   x.fillStyle=ink2; x.font='600 22px Oswald'; x.fillText(('FINAL TOTAL · '+fullMode(S.mode,S.hard)).toUpperCase(),cx,P+210);
   x.fillStyle=king?gold:red; x.font='400 168px Anton'; x.fillText(String(S.total),cx,P+360);
   x.font='400 30px Anton'; x.fillStyle=ink2; x.fillText('HOME RUNS',cx,P+398);
+  // efficiency — best possible from the spins you drew
+  if(S.optTotal){ x.fillStyle=ink; x.font='600 25px Oswald'; x.fillText(S.total+' OF '+S.optTotal+' POSSIBLE   ·   '+S.eff+'% EFFICIENT',cx,P+438); }
   // verdict + rank
   const rk = king?1:rankFor(S.total);
   let verdict = king?'HOME RUN KING':(rk<=3?'INNER CIRCLE':(rk<=10?'COOPERSTOWN LOCK':(S.total>=500?'500 CLUB':'KEEP SWINGING')));
-  x.fillStyle=king?gold:ink; x.font='400 50px Anton'; x.fillText(verdict,cx,P+470);
+  x.fillStyle=king?gold:ink; x.font='400 50px Anton'; x.fillText(verdict,cx,P+492);
   const above=LEADERS[rk-2], below=LEADERS[rk-1];
   let rankline = king?`Passed Barry Bonds by ${S.total-TARGET} — alone at #1 all-time`
     :`${ordinal(rk)} on the all-time career list`+(below?` · just ahead of ${below[0]} (${below[1]})`:'');
-  x.fillStyle=ink2; x.font='500 24px Outfit'; x.fillText(ellip(x,rankline,W-2*P),cx,P+512);
+  x.fillStyle=ink2; x.font='500 24px Outfit'; x.fillText(ellip(x,rankline,W-2*P),cx,P+530);
   // divider
   x.strokeStyle='rgba(22,34,61,.18)'; x.lineWidth=2; x.beginPath(); x.moveTo(P,P+556); x.lineTo(W-P,P+556); x.stroke();
   x.fillStyle=ink; x.font='700 26px Oswald'; x.textAlign='left'; x.fillText('YOUR LINEUP',P,P+594);
@@ -748,7 +751,7 @@ async function shareCard(saveOnly){
   const king=S.total>TARGET;
   const text = king
     ? `👑 I dethroned Barry Bonds with ${S.total} HR in The Home Run Chase! Can you catch the King? ⚾`
-    : `I racked up ${S.total} HR chasing Barry Bonds' 762 in The Home Run Chase ⚾ Think you can beat me?`;
+    : `I drafted at ${S.eff}% efficiency — ${S.total} HR chasing Barry Bonds' 762 in The Home Run Chase ⚾ Think you can beat me?`;
   if(saveOnly){ downloadBlob(blob,'home-run-chase.png'); toast('Image saved'); return; }
   // mobile / supported: native share with the image attached
   if(navigator.canShare && navigator.canShare({files:[file]})){
