@@ -228,6 +228,7 @@ button{font-family:var(--head);cursor:pointer;border:none;background:none;color:
 .flip-tabs{display:flex;gap:8px;margin-bottom:10px}
 .flip-tab{flex:1;font-family:var(--head);font-size:12.5px;letter-spacing:.5px;text-transform:uppercase;padding:11px 6px;border:1.5px solid var(--line2);border-radius:9px;color:var(--ink2);background:none;cursor:pointer;transition:.12s}
 .flip-tab.on{background:var(--ink);color:var(--cream);border-color:var(--ink)}
+.oh-rank{margin-top:12px;font-family:var(--head);font-size:15px;letter-spacing:.5px;color:var(--gold);background:rgba(245,239,224,.1);padding:8px 14px;border-radius:9px;display:inline-block}
 </style>
 </head>
 <body>
@@ -343,8 +344,8 @@ const TARGET = 762;
 const SITE_URL = "homerunchase.com";
 const KOFI_URL = "https://ko-fi.com/homerunchase";
 // ▼▼▼  PASTE YOUR SUPABASE VALUES HERE (Project Settings → API) — the anon key is safe to ship publicly  ▼▼▼
-const SUPABASE_URL = "";
-const SUPABASE_ANON_KEY = "";
+const SUPABASE_URL = "https://wprenzzgscnwhkdrizvd.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndwcmVuenpnc2Nud2hrZHJpenZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MDA5MjksImV4cCI6MjExMzI3NjkyOX0.51u_r3cmPyG15b4pXr5BWWEJsZEawDKOT0DMfvp0p_w";
 const MODE_LABEL = {A:'Franchise', B:'Open Draft', C:'All-Time'};
 function fullMode(k,hard){ return MODE_LABEL[k]+(hard?' (Hard)':''); }
 let hardSelected=false;
@@ -717,6 +718,7 @@ function showResults(){
       <div class="oh-sub">You scored <b>${total}</b> — the optimal legal lineup from your spins was <b>${opt}</b>.</div>
       <div class="opt-bar"><div class="opt-fill" style="width:${eff}%"></div></div>
       <div class="opt-note">${optNote}</div>
+      ${daily&&lbReady()?`<div class="oh-rank" id="dailyRank">Ranking\u2026</div>`:''}
     </div>
     ${daily?`<div class="daily-note">One play a day — come back tomorrow for a new lineup.</div>`:''}
     <div class="res-actions">
@@ -743,6 +745,12 @@ function showResults(){
   document.getElementById('game').classList.add('hidden');
   r.classList.remove('hidden');
   window.scrollTo(0,0);
+  if(daily && lbReady()){
+    submitDailyAndRank(S.dailyDate, total, eff).then(msg=>{
+      const el=document.getElementById('dailyRank'); if(el) el.textContent = msg||'';
+      if(msg){ try{ const c=JSON.parse(localStorage.getItem('hrc_daily')||'{}'); c.rank=msg; localStorage.setItem('hrc_daily',JSON.stringify(c)); }catch(e){} }
+    });
+  }
 }
 
 /* ---------- SHARE CARD (canvas → PNG) ---------- */
@@ -914,6 +922,17 @@ function diffLabel(opt){ return opt>=940 ? 'Easy' : opt>=905 ? 'Medium' : 'Hard'
 function dailyData(){ const date=todayKey(); const rng=seededRng('HRC-'+date); const spins=genDailySpins(rng);
   const O=computeOptimal(spins,'B'); const optTotal=O?O.total:0; const diff=diffLabel(optTotal);
   return {date, spins, optTotal, diff}; }
+async function submitDailyAndRank(day, score, eff){
+  if(!lbReady()) return null;
+  const H={'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY};
+  try{
+    await fetch(SUPABASE_URL+'/rest/v1/daily_scores',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify({day,score,eff})});
+    const cnt=async(q)=>{ const r=await fetch(SUPABASE_URL+'/rest/v1/daily_scores?select=id&day=eq.'+day+q,{headers:{...H,'Prefer':'count=exact','Range':'0-0'}}); return parseInt((r.headers.get('content-range')||'/0').split('/')[1])||0; };
+    const total=await cnt(''); const beaten=await cnt('&score=lt.'+score);
+    if(total<=1) return 'You\u2019re the first to play today \u26be';
+    return `You beat ${Math.round(beaten/total*100)}% of today\u2019s ${total} players`;
+  }catch(e){ return null; }
+}
 function startDaily(){
   const d=dailyData();
   let done=null; try{ done=JSON.parse(localStorage.getItem('hrc_daily')||'null'); }catch(e){}
@@ -945,6 +964,7 @@ function showDailyDone(done){
     <div class="opt-hero">
       <div class="oh-pct ${done.eff>=90?'hot':''}">${done.eff}%</div>
       <div class="oh-lab">of the best possible lineup</div>
+      ${done.rank?`<div class="oh-rank">${done.rank}</div>`:''}
       <div class="oh-sub">Come back tomorrow for a new daily lineup.</div>
     </div>
     <div class="res-actions"><button class="btn-fill" onclick="quitToTitle()">Home</button>
