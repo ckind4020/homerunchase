@@ -8,10 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping daily_scores (keeps the free project awake)
+        env:
+          KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndwcmVuenpnc2Nud2hrZHJpenZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3MDA5MjksImV4cCI6MjExMzI3NjkyOX0.51u_r3cmPyG15b4pXr5BWWEJsZEawDKOT0DMfvp0p_w"
         run: |
           code=$(curl -s -o /dev/null -w "%{http_code}" \
             "https://wprenzzgscnwhkdrizvd.supabase.co/rest/v1/daily_scores?select=id&limit=1" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
-          echo "status $code"
-          test "$code" = "200"
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          echo "status $code"; test "$code" = "200"
