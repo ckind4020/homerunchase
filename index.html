@@ -212,6 +212,22 @@ button{font-family:var(--head);cursor:pointer;border:none;background:none;color:
 .opt-bar{height:8px;background:var(--line);border-radius:5px;margin:14px 0 10px;overflow:hidden}
 .opt-fill{height:100%;background:var(--gold);border-radius:5px;transition:width .6s ease}
 .opt-note{font-family:var(--body);font-size:13.5px;color:var(--ink2);text-align:center;line-height:1.4}
+.daily-btn{display:block;width:100%;max-width:560px;margin:4px auto 0;font-family:var(--head);font-size:16px;letter-spacing:1px;text-transform:uppercase;color:var(--cream);background:var(--red);border:none;padding:16px;border-radius:12px;cursor:pointer;transition:.12s;box-shadow:0 3px 0 rgba(0,0,0,.18)}
+.daily-btn:hover{filter:brightness(1.06)}
+.daily-btn .db-tag{display:inline-block;margin-left:8px;font-size:12px;background:rgba(255,255,255,.22);padding:2px 10px;border-radius:20px;vertical-align:middle}
+.opt-hero{max-width:560px;margin:18px auto 0;text-align:center;background:var(--ink);border-radius:16px;padding:22px 18px 18px;color:var(--cream)}
+.oh-pct{font-family:var(--disp);font-size:clamp(56px,16vw,88px);line-height:.9;color:var(--cream)}
+.oh-pct.hot{color:var(--gold)}
+.oh-lab{font-family:var(--head);font-size:13px;letter-spacing:2px;text-transform:uppercase;color:rgba(245,239,224,.72);margin-top:4px}
+.oh-sub{font-family:var(--body);font-size:14px;color:rgba(245,239,224,.9);margin-top:12px;line-height:1.5}
+.oh-sub b{color:var(--gold)}
+.opt-hero .opt-bar{background:rgba(245,239,224,.18);margin:14px 0 10px}
+.opt-hero .opt-note{color:rgba(245,239,224,.82)}
+.daily-note{max-width:560px;margin:12px auto 0;text-align:center;font-family:var(--body);font-size:13px;color:var(--ink2)}
+.flip-card{max-width:560px;margin:20px auto 0}
+.flip-tabs{display:flex;gap:8px;margin-bottom:10px}
+.flip-tab{flex:1;font-family:var(--head);font-size:12.5px;letter-spacing:.5px;text-transform:uppercase;padding:11px 6px;border:1.5px solid var(--line2);border-radius:9px;color:var(--ink2);background:none;cursor:pointer;transition:.12s}
+.flip-tab.on{background:var(--ink);color:var(--cream);border-color:var(--ink)}
 </style>
 </head>
 <body>
@@ -222,10 +238,11 @@ button{font-family:var(--head);cursor:pointer;border:none;background:none;color:
     <div class="seal"><i>HR</i></div>
     <h1>The Home Run<span class="hl">Chase</span></h1>
     <div class="sub">Catch Barry Bonds · 762</div>
-    <p class="tag">Build a 21-player lineup, one spin at a time. You won't see home run totals — only each batter's full stat line for the era and how many seasons they logged. Read the power, draft the boppers, and climb the all-time leaderboard to dethrone the King.</p>
+    <p class="tag">Build a 21-player lineup, one spin at a time. You won't see home run totals — only each batter's full stat line for the era and how many seasons they logged. Read the power, draft the boppers, and see how close to a perfect lineup you can get.</p>
+    <button id="dailyBtn" class="daily-btn" onclick="startDaily()">⚾ Daily Challenge</button>
     <div class="hard-toggle" id="hardToggle" onclick="toggleHard()">
       <span class="ht-switch"><span class="ht-knob"></span></span>
-      <span class="ht-label">⚡ Hard Mode — <b>No Re-Rolls.</b> You're stuck with every spin. Separate leaderboards.</span>
+      <span class="ht-label">⚡ Hard Mode — <b>No Re-Rolls.</b> You're stuck with every spin.</span>
     </div>
     <div class="modes">
       <div class="mode-card" onclick="startGame('A')">
@@ -347,7 +364,8 @@ function startGame(mode){
     rolls: hardSelected ? 0 : 5,
     sortDesc: true, sortKey:'rbi', search:'',
     spin: null, pending: null,
-    spinLog: []               // the spin key for each of the 21 picks, for optimal calc
+    spinLog: [],              // the spin key for each of the 21 picks, for optimal calc
+    daily: false
   };
   document.getElementById('title').classList.add('hidden');
   document.getElementById('results').classList.add('hidden');
@@ -387,7 +405,7 @@ function hasSlotFor(pos){ return S.slots[pos].length<2 || S.wild.length<3; }
 
 function newSpin(first){
   S.pending=null;
-  S.spin = pickSpinKey();
+  S.spin = S.daily ? S.dailySpins[S.picks] : pickSpinKey();
   animateSpin(first);
 }
 function animateSpin(first){
@@ -485,6 +503,7 @@ function tapPlayer(id,pos){
   if(S.used.has(nm)) return;
   const posOpen=S.slots[pos].length<2, wcOpen=S.wild.length<3;
   if(!posOpen && !wcOpen){ toast('No open slot — re-roll'); return; }
+  if(S.daily){ place(id,pos,!posOpen); return; }   // daily: auto-place (position slot first, else wildcard)
   if(posOpen && wcOpen){ S.pending={id,pos}; renderPool(); return; }
   place(id,pos, !posOpen);
 }
@@ -555,121 +574,169 @@ function updateScoreboard(){
   updateSpinMeta();
 }
 
-/* ---------- OPTIMAL (best achievable from the spins you drew) ---------- */
-function poolForKey(key){
-  if(S.mode==='A') return GAMEDATA.modeA[key].map(p=>({name:NAMES[p[0]], hr:p[2]}));
-  const obj = S.mode==='B' ? GAMEDATA.modeB : GAMEDATA.modeC;
-  return obj[key].map(p=>({name:NAMES[p[0]], hr:p[1]}));
+/* ---------- OPTIMAL (best LEGAL lineup from the spins you drew) ----------
+   Not just the top of each spin: a real lineup — 2 per position + 3 wildcards,
+   each player used once. Min-cost max-flow with position-slot capacity. */
+function poolForKey(key, mode){
+  mode = mode || S.mode;
+  if(mode==='A') return GAMEDATA.modeA[key].map(p=>({name:NAMES[p[0]], hr:p[2], pos:p[1]}));
+  const obj = mode==='B' ? GAMEDATA.modeB : GAMEDATA.modeC;
+  const pos=+key.split('|')[1];
+  return obj[key].map(p=>({name:NAMES[p[0]], hr:p[1], pos}));
 }
-// Max-weight assignment: one distinct player per spin, maximizing total HR.
-// (Slot/wildcard placement doesn't affect score, so distinctness is the only binding rule.)
-function computeOptimal(){
-  const spins=S.spinLog, nS=spins.length;
-  if(!nS) return null;
-  const pools=spins.map(key=>{
-    const best={};
-    for(const pl of poolForKey(key)){ if(best[pl.name]==null || pl.hr>best[pl.name]) best[pl.name]=pl.hr; }
-    return Object.keys(best).map(name=>({name,hr:best[name]}));
-  });
-  const pIndex={}; let np=0;
-  pools.forEach(a=>a.forEach(x=>{ if(pIndex[x.name]==null) pIndex[x.name]=np++; }));
-  const src=0, sink=nS+np+1, N=sink+1;
+function _flow(N, build, src, sink){
   const to=[],cap=[],cost=[],nxt=[],head=new Array(N).fill(-1);
-  function addEdge(u,v,c,w){ to.push(v);cap.push(c);cost.push(w);nxt.push(head[u]);head[u]=to.length-1;
-                             to.push(u);cap.push(0);cost.push(-w);nxt.push(head[v]);head[v]=to.length-1; }
-  for(let i=0;i<nS;i++){ addEdge(src,1+i,1,0);
-    for(const pl of pools[i]) addEdge(1+i, 1+nS+pIndex[pl.name], 1, -pl.hr); }
-  for(let j=0;j<np;j++) addEdge(1+nS+j, sink, 1, 0);
-  let totalCost=0, flow=0;
-  while(true){
+  const add=(u,v,c,w)=>{ to.push(v);cap.push(c);cost.push(w);nxt.push(head[u]);head[u]=to.length-1;
+                         to.push(u);cap.push(0);cost.push(-w);nxt.push(head[v]);head[v]=to.length-1; };
+  build(add);
+  let tc=0, flow=0;
+  for(;;){
     const dist=new Array(N).fill(Infinity), inq=new Array(N).fill(false), pe=new Array(N).fill(-1);
     dist[src]=0; const q=[src];
     while(q.length){ const u=q.shift(); inq[u]=false;
-      for(let e=head[u];e!==-1;e=nxt[e]){ if(cap[e]>0 && dist[u]+cost[e]<dist[to[e]]){ dist[to[e]]=dist[u]+cost[e]; pe[to[e]]=e; if(!inq[to[e]]){inq[to[e]]=true;q.push(to[e]);} } } }
+      for(let e=head[u];e!==-1;e=nxt[e]) if(cap[e]>0 && dist[u]+cost[e]<dist[to[e]]){ dist[to[e]]=dist[u]+cost[e]; pe[to[e]]=e; if(!inq[to[e]]){inq[to[e]]=true; q.push(to[e]);} } }
     if(dist[sink]===Infinity) break;
     let v=sink; while(v!==src){ const e=pe[v]; cap[e]--; cap[e^1]++; v=to[e^1]; }
-    totalCost+=dist[sink]; flow++;
+    tc+=dist[sink]; flow++;
   }
-  return flow<nS ? null : -totalCost;
+  const pick=(u,lo,hi)=>{ for(let e=head[u];e!==-1;e=nxt[e]) if((e%2===0) && cap[e]===0 && to[e]>=lo && to[e]<hi) return to[e]; return -1; };
+  return {totalCost:tc, flow, pick};
+}
+function computeOptimal(spins, mode){
+  spins = spins || S.spinLog; mode = mode || S.mode;
+  const nS=spins.length; if(!nS) return null;
+  const pools=spins.map(k=>{ const best={};
+    for(const pl of poolForKey(k,mode)){ if(!best[pl.name] || pl.hr>best[pl.name].hr) best[pl.name]={hr:pl.hr,pos:pl.pos}; }
+    return Object.keys(best).map(n=>({name:n,hr:best[n].hr,pos:best[n].pos})); });
+  const pIndex={}, pInfo=[]; let np=0;
+  pools.forEach(a=>a.forEach(x=>{ if(pIndex[x.name]==null){ pIndex[x.name]=np; pInfo[np]={name:x.name,hr:x.hr,pos:x.pos}; np++; } }));
+  const slots=[[],[],[],[],[],[],[],[],[]], wild=[];
+  if(mode==='A'){
+    const SRC=0, SPIN=1, PIN=SPIN+nS, POUT=PIN+np, PSLOT=POUT+np, WILD=PSLOT+9, SINK=WILD+1, N=SINK+1;
+    const r=_flow(N,(add)=>{
+      for(let i=0;i<nS;i++){ add(SRC,SPIN+i,1,0);
+        for(const pl of pools[i]) add(SPIN+i, PIN+pIndex[pl.name], 1, -pl.hr); }
+      for(let j=0;j<np;j++){ add(PIN+j, POUT+j, 1, 0); add(POUT+j, PSLOT+pInfo[j].pos, 1, 0); add(POUT+j, WILD, 1, 0); }
+      for(let p=0;p<9;p++) add(PSLOT+p, SINK, 2, 0);
+      add(WILD, SINK, 3, 0);
+    }, SRC, SINK);
+    if(r.flow<nS) return null;
+    for(let i=0;i<nS;i++){
+      const n=r.pick(SPIN+i, PIN, PIN+np); if(n<0) continue;
+      const j=n-PIN, e=pools[i].find(x=>x.name===pInfo[j].name)||pInfo[j];
+      const dest=r.pick(POUT+j, PSLOT, SINK+1);
+      const pk={name:pInfo[j].name, hr:e.hr, pos:(dest===WILD?e.pos:dest-PSLOT)};
+      if(dest===WILD) wild.push(pk); else if(dest>=PSLOT) slots[dest-PSLOT].push(pk);
+    }
+    return {total:-r.totalCost, slots, wild};
+  } else {
+    const SRC=0, SPIN=1, PL=SPIN+nS, SINK=PL+np, N=SINK+1;
+    const r=_flow(N,(add)=>{
+      for(let i=0;i<nS;i++){ add(SRC,SPIN+i,1,0);
+        for(const pl of pools[i]) add(SPIN+i, PL+pIndex[pl.name], 1, -pl.hr); }
+      for(let j=0;j<np;j++) add(PL+j, SINK, 1, 0);
+    }, SRC, SINK);
+    if(r.flow<nS) return null;
+    const picks=[];
+    for(let i=0;i<nS;i++){ const n=r.pick(SPIN+i, PL, PL+np); if(n<0) continue;
+      const nm=pInfo[n-PL].name, e=pools[i].find(x=>x.name===nm);
+      picks.push({name:nm, hr:e?e.hr:pInfo[n-PL].hr, pos:+spins[i].split('|')[1]}); }
+    const byPos={}; picks.forEach(p=>{ (byPos[p.pos]=byPos[p.pos]||[]).push(p); });
+    for(const p in byPos){ byPos[p].sort((a,b)=>b.hr-a.hr); byPos[p].forEach((pk,i)=>{ (i<2?slots[p]:wild).push(pk); }); }
+    return {total:-r.totalCost, slots, wild};
+  }
 }
 
 /* ---------- RESULTS ---------- */
+function lineupHTML(slots, wild){
+  let h='';
+  for(let i=0;i<9;i++){
+    h+=`<div class="lrow"><div class="lab">${POS[i]}</div><div class="slots">`;
+    for(let s=0;s<2;s++){ const pk=slots[i][s];
+      h+= pk?`<div class="slot filled"><span class="sn">${pk.name||pk.nm}</span><span class="sh">${pk.hr}</span></div>`:`<div class="slot"><span class="ph">—</span></div>`; }
+    h+='</div></div>';
+  }
+  h+=`<div class="lrow wc"><div class="lab">WC</div><div class="slots">`;
+  for(let s=0;s<3;s++){ const pk=wild[s];
+    h+= pk?`<div class="slot wcslot filled"><span class="sn">${pk.name||pk.nm}<span style="color:var(--gold);font-size:10px"> ${POS[pk.pos]}</span></span><span class="sh">${pk.hr}</span></div>`:`<div class="slot wcslot"><span class="ph">—</span></div>`; }
+  h+='</div></div>';
+  return h;
+}
+function flipLineup(showOpt){
+  document.getElementById('flipBody').innerHTML = showOpt ? S._luOpt : S._luYou;
+  document.getElementById('flipYou').classList.toggle('on', !showOpt);
+  document.getElementById('flipOpt').classList.toggle('on', showOpt);
+}
 function showResults(){
   const total=S.total, king=total>TARGET;
   const rk=king?1:rankFor(total);
-  // optimal score from the spins drawn
-  let opt=computeOptimal();
-  if(opt==null || opt<total) opt=total;
+  const O=computeOptimal(); S.opt=O;
+  let opt=O?O.total:total; if(opt<total) opt=total;
   const eff = opt>0 ? Math.round(total/opt*100) : 100;
   const missed = opt-total;
   S.optTotal=opt; S.eff=eff;
   let optNote;
-  if(eff>=100) optNote='Perfect draft — you took the best available hitter on every spin.';
+  if(eff>=100) optNote='A perfect draft — the best legal pick, every single spin.';
   else if(eff>=90) optNote=`Elite drafting. Only ${missed} HR left on the board.`;
-  else if(eff>=75) optNote=`Strong draft — the best picks from your spins would've scored ${opt}.`;
-  else optNote=`${missed} HR slipped by. The best picks from these spins were worth ${opt}.`;
-  // build leaderboard with player inserted
+  else if(eff>=75) optNote=`Strong draft — the best legal lineup from your spins was ${opt}.`;
+  else optNote=`${missed} HR slipped by. The best legal lineup from these spins was worth ${opt}.`;
+
+  // all-time list with your lineup inserted
   const list=LEADERS.map(([n,h])=>({n,h,you:false}));
-  const me={n:'Your Lineup',h:total,you:true};
-  let pos=list.findIndex(x=>x.h<total);
-  if(pos===-1) pos=list.length;
-  list.splice(pos,0,me);
-  const top = list.slice(0, Math.max(8, pos+3)).slice(0,12);
+  let ip=list.findIndex(x=>x.h<total); if(ip===-1) ip=list.length;
+  list.splice(ip,0,{n:'Your Lineup',h:total,you:true});
+  const boardRows=list.slice(0, Math.max(8, ip+3)).slice(0,12).map((x,idx)=>`<div class="brow ${x.you?'you':''}"><span class="r">${idx+1}</span><span class="n">${x.n}</span><span class="h">${x.h}</span></div>`).join('');
 
-  let boardRows=top.map((x,idx)=>`<div class="brow ${x.you?'you':''}"><span class="r">${idx+1}</span><span class="n">${x.n}</span><span class="h">${x.h}</span></div>`).join('');
-
-  // roster mini
-  let roster=[];
-  POS.forEach((p,i)=>S.slots[i].forEach(pk=>roster.push({p:POS[i],n:pk.nm,h:pk.hr})));
-  S.wild.forEach(pk=>roster.push({p:'WC',n:pk.nm,h:pk.hr}));
-  roster.sort((a,b)=>b.h-a.h);
-  let rosterHtml=roster.map(r=>`<div class="rm"><span class="rp">${r.p}</span>${r.n}<span class="rh">${r.h}</span></div>`).join('');
+  // lineups for the flip
+  S._luYou = lineupHTML(S.slots, S.wild);
+  S._luOpt = O ? lineupHTML(O.slots, O.wild) : '<div class="opt-note">Couldn\u2019t compute.</div>';
 
   let verdict, sub;
-  if(king){ verdict='Home Run King'; sub=`You passed Barry Bonds by ${total-TARGET} and sit alone atop the all-time list.`; }
-  else if(rk<=3){ verdict='Inner Circle'; sub=`${total} home runs — ${ordinal(rk)} all-time. Knocking on the King's door.`; }
-  else if(rk<=10){ verdict='Cooperstown Lock'; sub=`${total} home runs lands you ${ordinal(rk)} on the career list.`; }
-  else if(total>=500){ verdict='500 Club'; sub=`${total} home runs — a milestone career, ${ordinal(rk)} all-time.`; }
-  else { verdict='Keep Swinging'; sub=`${total} home runs. The dead-ball decades got you — run it back.`; }
+  if(king){ verdict='Home Run King'; sub=`You passed Barry Bonds by ${total-TARGET}.`; }
+  else if(rk<=3){ verdict='Inner Circle'; sub=`${ordinal(rk)} on the all-time career list.`; }
+  else if(rk<=10){ verdict='Cooperstown Lock'; sub=`${ordinal(rk)} on the all-time career list.`; }
+  else if(total>=500){ verdict='500 Club'; sub=`A milestone career — ${ordinal(rk)} all-time.`; }
+  else { verdict='Keep Swinging'; sub='Read the stat lines closer and run it back.'; }
+
+  const daily=S.daily;
+  if(daily){ try{ localStorage.setItem('hrc_daily', JSON.stringify({date:S.dailyDate,total,opt,eff,diff:S.dailyDiff})); }catch(e){} }
+  const head = daily ? `Daily Challenge · ${S.dailyLabel}` : `Final Total · ${fullMode(S.mode,S.hard)} Mode`;
 
   const r=document.getElementById('results');
   r.innerHTML=`
     <div class="topbar"><div class="brand"><span class="dot">HR</span> The Home Run Chase</div></div>
     <div class="res-hero">
-      <div class="k">Final Total · ${fullMode(S.mode,S.hard)} Mode</div>
+      <div class="k">${head}</div>
       <div class="big ${king?'king':''}">${total}</div>
       <div class="verdict ${king?'king':''}">${verdict}</div>
       <div class="res-sub">${sub}</div>
     </div>
-    <div class="opt-card">
-      <div class="opt-row">
-        <div class="opt-col"><div class="opt-lab">Your Score</div><div class="opt-val">${total}</div></div>
-        <div class="opt-col"><div class="opt-lab">Best Possible</div><div class="opt-val gold">${opt}</div></div>
-        <div class="opt-col"><div class="opt-lab">Efficiency</div><div class="opt-val">${eff}%</div></div>
-      </div>
+    <div class="opt-hero">
+      <div class="oh-pct ${eff>=90?'hot':''}">${eff}%</div>
+      <div class="oh-lab">of the best possible lineup</div>
+      <div class="oh-sub">You scored <b>${total}</b> — the optimal legal lineup from your spins was <b>${opt}</b>.</div>
       <div class="opt-bar"><div class="opt-fill" style="width:${eff}%"></div></div>
       <div class="opt-note">${optNote}</div>
     </div>
-    <div class="board">
-      <div class="board-h">All-Time Career Home Run Leaders</div>
-      ${boardRows}
-    </div>
-    <div class="roster-mini">${rosterHtml}</div>
-    ${lbReady()?`<div class="board lb-card">
-      <div class="board-h" id="lbResultHead">Post to the Global Leaderboard</div>
-      <div id="lbForm" class="lb-form">
-        <div class="lb-prompt">${king?'You caught the King!':'You hit '+total+' HR in '+fullMode(S.mode,S.hard)+'.'} Add your name to the board:</div>
-        <div class="lb-row"><input id="lbName" maxlength="20" placeholder="Your name" onkeydown="if(event.key==='Enter')lbSubmit()"><button id="lbSubmitBtn" onclick="lbSubmit()">Post my score</button></div>
-      </div>
-      <div id="lbBoard"></div>
-    </div>`:''}
+    ${daily?`<div class="daily-note">One play a day — come back tomorrow for a new lineup.</div>`:''}
     <div class="res-actions">
-      <button class="btn-x" onclick="shareCard()">𝕏  Share to X</button>
+      ${daily?`<button class="btn-fill" onclick="quitToTitle()">Done</button>`:`<button class="btn-fill" onclick="startGame('${S.mode}')">Run It Back</button>`}
+      <button class="btn-out" onclick="quitToTitle()">${daily?'Home':'Change Mode'}</button>
+    </div>
+    <div class="res-actions" style="margin-top:10px">
+      <button class="btn-x" onclick="shareCard()">𝕏  Share</button>
       <button class="btn-out" onclick="shareCard(true)">Save Image</button>
     </div>
-    <div class="res-actions" style="margin-top:12px">
-      <button class="btn-fill" onclick="startGame('${S.mode}')">Run It Back</button>
-      <button class="btn-out" onclick="quitToTitle()">Change Mode</button>
+    <div class="flip-card">
+      <div class="flip-tabs">
+        <button id="flipYou" class="flip-tab on" onclick="flipLineup(false)">Your Lineup · ${total}</button>
+        <button id="flipOpt" class="flip-tab" onclick="flipLineup(true)">Optimal · ${opt}</button>
+      </div>
+      <div id="flipBody" class="lineup">${S._luYou}</div>
+    </div>
+    <div class="board" style="margin-top:16px">
+      <div class="board-h">All-Time Career Home Run Leaders</div>
+      ${boardRows}
     </div>
     <a class="kofi-link" href="https://ko-fi.com/homerunchase" target="_blank" rel="noopener" style="margin-top:18px">☕ Enjoying it? Support the game on Ko-fi</a>
     <div class="foot">Stats from the Lahman Baseball Database (1920–2025). Each batter's value is their best single-season HR total within the spun era.<br>An independent fan project. Not affiliated with MLB.</div>`;
@@ -829,6 +896,70 @@ function showLeaderboard(modeKey,hard){
 function _initLB(){ if(lbReady()){ var b=document.getElementById('titleLbBtn'); if(b) b.classList.remove('hidden'); } }
 function toggleHard(){ hardSelected=!hardSelected; document.getElementById('hardToggle').classList.toggle('on',hardSelected); ['oddsA','oddsB','oddsC'].forEach(function(id){ var e=document.getElementById(id); if(e) e.textContent = hardSelected ? e.dataset.hard : e.dataset.normal; }); }
 _initLB();
+
+/* ---------- DAILY CHALLENGE ---------- */
+function todayKey(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function seededRng(str){ let h=1779033703^str.length; for(let i=0;i<str.length;i++){ h=Math.imul(h^str.charCodeAt(i),3432918353); h=h<<13|h>>>19; } let t=h>>>0;
+  return function(){ t=t+0x6D2B79F5|0; let r=Math.imul(t^t>>>15,1|t); r=r+Math.imul(r^r>>>7,61|r)^r; return ((r^r>>>14)>>>0)/4294967296; }; }
+function genDailySpins(rng){
+  const positions=[]; for(let p=0;p<9;p++) positions.push(p,p);
+  for(let e=0;e<3;e++) positions.push(Math.floor(rng()*9));
+  for(let i=positions.length-1;i>0;i--){ const j=Math.floor(rng()*(i+1)); const t=positions[i]; positions[i]=positions[j]; positions[j]=t; }
+  const byPos={};
+  for(const key in GAMEDATA.modeB){ const p=+key.split('|')[1]; if(GAMEDATA.modeB[key].length>=10){ (byPos[p]=byPos[p]||[]).push(key); } }
+  for(let p=0;p<9;p++){ if(!byPos[p]){ byPos[p]=[]; for(const key in GAMEDATA.modeB) if(+key.split('|')[1]===p) byPos[p].push(key); } }
+  return positions.map(p=>{ const ks=byPos[p]; return ks[Math.floor(rng()*ks.length)]; });
+}
+function diffLabel(opt){ return opt>=940 ? 'Easy' : opt>=905 ? 'Medium' : 'Hard'; }
+function dailyData(){ const date=todayKey(); const rng=seededRng('HRC-'+date); const spins=genDailySpins(rng);
+  const O=computeOptimal(spins,'B'); const optTotal=O?O.total:0; const diff=diffLabel(optTotal);
+  return {date, spins, optTotal, diff}; }
+function startDaily(){
+  const d=dailyData();
+  let done=null; try{ done=JSON.parse(localStorage.getItem('hrc_daily')||'null'); }catch(e){}
+  if(done && done.date===d.date){ showDailyDone(done); return; }
+  S={ mode:'B', hard:false, daily:true, dailyDate:d.date, dailyDiff:d.diff,
+      dailyLabel:d.diff+' · top lineup '+d.optTotal, dailySpins:d.spins,
+      slots:POS.map(()=>[]), wild:[], used:new Set(), total:0, picks:0, rolls:0,
+      sortDesc:true, sortKey:'rbi', search:'', spin:null, pending:null, spinLog:[] };
+  document.getElementById('title').classList.add('hidden');
+  document.getElementById('results').classList.add('hidden');
+  document.getElementById('leaderboard').classList.add('hidden');
+  document.getElementById('game').classList.remove('hidden');
+  document.getElementById('modeName').textContent='Daily · '+d.diff;
+  document.getElementById('rerollBtn').style.display='none';
+  buildLineup(); newSpin(true); updateScoreboard(); window.scrollTo(0,0);
+}
+function showDailyDone(done){
+  document.getElementById('title').classList.add('hidden');
+  document.getElementById('game').classList.add('hidden');
+  const r=document.getElementById('results');
+  r.innerHTML=`
+    <div class="topbar"><div class="brand"><span class="dot">HR</span> The Home Run Chase</div></div>
+    <div class="res-hero">
+      <div class="k">Daily Challenge · ${done.diff}</div>
+      <div class="big">${done.total}</div>
+      <div class="verdict">Already Played Today</div>
+      <div class="res-sub">You scored ${done.total} of a possible ${done.opt}.</div>
+    </div>
+    <div class="opt-hero">
+      <div class="oh-pct ${done.eff>=90?'hot':''}">${done.eff}%</div>
+      <div class="oh-lab">of the best possible lineup</div>
+      <div class="oh-sub">Come back tomorrow for a new daily lineup.</div>
+    </div>
+    <div class="res-actions"><button class="btn-fill" onclick="quitToTitle()">Home</button>
+      <button class="btn-x" onclick="shareDaily(${done.total},${done.eff})">𝕏  Share</button></div>`;
+  r.classList.remove('hidden'); window.scrollTo(0,0);
+}
+function shareDaily(total,eff){ const text=`I drafted at ${eff}% efficiency on today's Home Run Chase daily ⚾ Can you beat it?`;
+  const url='https://twitter.com/intent/tweet?text='+encodeURIComponent(text)+'&url='+encodeURIComponent('https://'+SITE_URL);
+  try{ window.open(url,'_blank','noopener'); }catch(e){} }
+function initDaily(){ try{ const d=dailyData(); let done=null; try{ done=JSON.parse(localStorage.getItem('hrc_daily')||'null'); }catch(e){}
+  const b=document.getElementById('dailyBtn'); if(!b) return;
+  if(done && done.date===d.date) b.innerHTML='⚾ Daily Challenge <span class="db-tag">✓ '+done.eff+'%</span>';
+  else b.innerHTML='⚾ Daily Challenge <span class="db-tag">'+d.diff+'</span>';
+ }catch(e){} }
+initDaily();
 let toastT;
 function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1400); }
 </script>
