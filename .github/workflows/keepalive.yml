@@ -1,0 +1,17 @@
+name: Supabase keepalive
+on:
+  schedule:
+    - cron: '0 12 */3 * *'   # every 3 days, noon UTC — well under Supabase's 7-day idle pause
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping daily_scores (keeps the free project awake)
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://wprenzzgscnwhkdrizvd.supabase.co/rest/v1/daily_scores?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
+          echo "status $code"
+          test "$code" = "200"
