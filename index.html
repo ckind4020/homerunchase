@@ -921,16 +921,27 @@ function diffLabel(opt){ return opt>=940 ? 'Easy' : opt>=905 ? 'Medium' : 'Hard'
 function dailyData(){ const date=todayKey(); const rng=seededRng('HRC-'+date); const spins=genDailySpins(rng);
   const O=computeOptimal(spins,'B'); const optTotal=O?O.total:0; const diff=diffLabel(optTotal);
   return {date, spins, optTotal, diff}; }
+const DAILY_RANK_MIN_PLAYERS = 10;
+// Read-only: count today's real plays and build the rank line. No insert.
+async function dailyRankMessage(day, score){
+  if(!lbReady()) return null;
+  const H={'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY};
+  try{
+    const cnt=async(q)=>{ const r=await fetch(SUPABASE_URL+'/rest/v1/daily_scores?select=id&day=eq.'+day+q,{headers:{...H,'Prefer':'count=exact','Range':'0-0'}}); return parseInt((r.headers.get('content-range')||'/0').split('/')[1])||0; };
+    const total=await cnt('');
+    if(total<=1) return 'You set today\u2019s first score. Come back later to see where it lands.';
+    if(total<DAILY_RANK_MIN_PLAYERS) return 'Today\u2019s field is still filling up. Come back later to see how you rank.';
+    const beaten=await cnt('&score=lt.'+score);
+    return `You beat ${Math.round(beaten/total*100)}% of today\u2019s ${total} players`;
+  }catch(e){ return null; }
+}
 async function submitDailyAndRank(day, score, eff){
   if(!lbReady()) return null;
   const H={'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY};
   try{
     await fetch(SUPABASE_URL+'/rest/v1/daily_scores',{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify({day,score,eff})});
-    const cnt=async(q)=>{ const r=await fetch(SUPABASE_URL+'/rest/v1/daily_scores?select=id&day=eq.'+day+q,{headers:{...H,'Prefer':'count=exact','Range':'0-0'}}); return parseInt((r.headers.get('content-range')||'/0').split('/')[1])||0; };
-    const total=await cnt(''); const beaten=await cnt('&score=lt.'+score);
-    if(total<=1) return 'You\u2019re the first to play today \u26be';
-    return `You beat ${Math.round(beaten/total*100)}% of today\u2019s ${total} players`;
   }catch(e){ return null; }
+  return await dailyRankMessage(day, score);
 }
 function startDaily(){
   const d=dailyData();
@@ -963,12 +974,20 @@ function showDailyDone(done){
     <div class="opt-hero">
       <div class="oh-pct ${done.eff>=90?'hot':''}">${done.eff}%</div>
       <div class="oh-lab">of the best possible lineup</div>
-      ${done.rank?`<div class="oh-rank">${done.rank}</div>`:''}
+      <div class="oh-rank" id="dailyRankDone" style="${done.rank?'':'display:none'}">${done.rank||''}</div>
       <div class="oh-sub">Come back tomorrow for a new daily lineup.</div>
     </div>
     <div class="res-actions"><button class="btn-fill" onclick="quitToTitle()">Home</button>
       <button class="btn-x" onclick="shareDaily(${done.total},${done.eff})">𝕏  Share</button></div>`;
   r.classList.remove('hidden'); window.scrollTo(0,0);
+  // refresh the rank from live counts (read-only; no new row). keep saved message if the read fails.
+  if(lbReady() && done.date){
+    dailyRankMessage(done.date, done.total).then(msg=>{
+      if(!msg) return;
+      const el=document.getElementById('dailyRankDone'); if(el){ el.textContent=msg; el.style.display=''; }
+      try{ const c=JSON.parse(localStorage.getItem('hrc_daily')||'{}'); c.rank=msg; localStorage.setItem('hrc_daily',JSON.stringify(c)); }catch(e){}
+    });
+  }
 }
 function shareDaily(total,eff){ const text=`I drafted at ${eff}% efficiency on today's Home Run Chase daily ⚾ Can you beat it?`;
   const url='https://twitter.com/intent/tweet?text='+encodeURIComponent(text)+'&url='+encodeURIComponent('https://'+SITE_URL);
